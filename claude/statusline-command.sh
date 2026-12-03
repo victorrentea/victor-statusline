@@ -436,7 +436,8 @@ unset _ps
 # not to leave anything in it they still want to read. The marker is the log
 # the PostToolUse `Skill` hook in settings.json already keeps,
 # /tmp/claude-skills-<session>.txt, one skill name per line — so nothing new
-# has to be written anywhere, and the badge appears the moment the skill loads.
+# has to be written anywhere, and the badge appears the moment the skill loads
+# (or earlier: hooks/kamikaze-skull.sh writes the line when a prompt says "kamikaze").
 # A builtin `read` loop, not grep: no fork on a bar that re-renders every second.
 kamikaze=""
 _sk="/tmp/claude-skills-${session_id:-none}.txt"

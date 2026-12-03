@@ -136,7 +136,9 @@ same ☠️ marks that session in Walkie Talkie's session menu.
 **No new marker.** A PostToolUse hook on the `Skill` tool already appends every
 loaded skill's name to `/tmp/claude-skills-<session_id>.txt`; the badge is a
 line ending in `close-terminal` in that file. It appears the moment the skill
-loads, and it is read with a builtin `read` loop, not `grep`, so it costs no
+loads — and earlier still: the UserPromptSubmit hook `~/.claude/hooks/kamikaze-skull.sh`
+writes the same line as soon as a prompt contains "kamikaze" (any case), before the
+model does anything. It is read with a builtin `read` loop, not `grep`, so it costs no
 fork on a bar that re-renders every second.
 
 ## 0. The bound-session microphone — `🎙️`
@@ -2395,7 +2397,8 @@ unset _ps
 # not to leave anything in it they still want to read. The marker is the log
 # the PostToolUse `Skill` hook in settings.json already keeps,
 # /tmp/claude-skills-<session>.txt, one skill name per line — so nothing new
-# has to be written anywhere, and the badge appears the moment the skill loads.
+# has to be written anywhere, and the badge appears the moment the skill loads
+# (or earlier: hooks/kamikaze-skull.sh writes the line when a prompt says "kamikaze").
 # A builtin `read` loop, not grep: no fork on a bar that re-renders every second.
 kamikaze=""
 _sk="/tmp/claude-skills-${session_id:-none}.txt"
