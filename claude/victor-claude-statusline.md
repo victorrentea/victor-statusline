@@ -758,7 +758,7 @@ then the **session total**.
 | `✻0.5` | cost of the **current turn** (one decimal) — the **animated flower stands in for the `$`** while it is still adding up |
 | *(or)* `$0.1 -3m` | when idle: the finished turn's cost, `$` restored, + a ticking "-N" clock |
 | *(or)* `★★★★` | right after Enter, before this turn has billed: **no figure at all**, four stars hold the slot — as wide as the figure they stand in for |
-| `(2.7⏱)` | red — this turn **missed the prompt cache**; $2.70 of the turn's price was the extra paid to write the old prefix again instead of reading it (see §3.1) |
+| `(2.7⏱)` | red — this turn **missed the prompt cache**; $2.70 of the turn's price was the extra paid to write the old prefix again instead of reading it (see §3.1). `(13⏱×2)`: the prefix was rebuilt **twice** in the turn, the second time by something you did not send (a peer message, a late task notification) |
 | `⊂` | subset: the turn's spend is *contained in* the session's (see below) |
 | `$25` | session total, **truncated** — one decimal under `$10` (`$0.3`), whole dollars from `$10` up, never below the turn figure |
 
@@ -998,7 +998,8 @@ miss $      = lost × input rate × (write multiplier − read multiplier)
   one (2×); the multiplier is their weighted mix, not the session's TTL guess.
 - **At the model's own rates.** Input rate *and* read multiplier: the read is
   0.1× on most models but **0.05× on Opus 5.5** and **0.025× on Fable/Mythos
-  5.1** (pricing page, 2026-09-30). The script picks both off `.model.id`
+  5.1 and 5.2** (pricing page, 2026-09-30; Fable 5.2 is also cheaper per token,
+  $8 instead of $10). The script picks both off `.model.id`
   (`claude-opus-5-5`) before the display name, x.5 before x, because
   `opus-5` is a prefix of `opus-5-5`.
 
@@ -1009,6 +1010,27 @@ the 1h bucket — Claude Code billed the turn **$1.63**, and the bar printed
 reading of the segment says is impossible. Priced correctly the rebuild is
 202,329 × $4 × (2 − 0.05) = **$1.58**, and the bar prints `$1.6(1.6⏱)` —
 nearly the whole turn was the rebuild, which is the true story.
+
+The same mistake came back with Fable 5.2, which had no price row of its own
+and fell through to the generic Fable one ($10, read at 0.1×). A 506 K session
+resumed after a day billed **$7.76** for the whole turn while the bar printed
+`$7.7(9.2⏱)`. At the real rate (483,355 × $8 × (2 − 0.025)) the rebuild is
+**$7.63**, and the bar now prints `$7.7(7.6⏱)`. An eval over 38 cold resumes
+on Fable, Oct 26 – Dec 7 2026, put the old forecast at 20% too high on every
+Fable 5.2 resume and exact on 5.1.
+
+**Every rebuild in the turn counts, not only the first request.** A turn can pay
+for the prefix twice. A message from another session reaches the transcript as
+a *meta* user entry, so it never opens a turn of its own. It can wake an idle
+session hours after the TTL and rebuild everything inside the turn you already
+finished. Real case, 2026-12-05: a 450 K Fable 5.2 session was resumed at 10:16
+for a $6.84 rebuild. At 19:59 a peer that was closing asked it whether it needed
+anything, which cost another $6.90 rebuild to answer "nothing". The turn came to
+$14.16, and the tag, which priced only the first request, showed $6.8 of it.
+Now each request of the turn gets the same test (read back under half of what
+the request before it sent, prompt not shrunk), the losses add up at the bucket
+each one was written to, and two or more rebuilds print their count:
+`$14.1(13⏱×2)`.
 
 Why it deserves a marker of its own: a cache *write* bills at 1.25× (5m) or 2×
 (1h), a read at 0.05–0.1×. Re-sending a 200 K-token prefix is therefore about
@@ -2073,11 +2095,17 @@ fi
 # money and not a generic one: $in_rate is base input $/MTok, $rd_mult the cache
 # READ multiplier. Writes are the same everywhere (1.25x for 5m, 2x for 1h); the
 # read is NOT — 0.1x is the old universal rule, but Opus 5.5 reads at 0.05x and
-# Fable/Mythos 5.1 at 0.025x. From the pricing page, 2026-09-30:
+# Fable/Mythos 5.1 and 5.2 at 0.025x. From the pricing page, 2026-09-30, plus
+# Fable 5.2 (2026-11):
 #   Opus 5.5  $4  in, $5 5m-write, $8 1h-write, $0.20 read, $20 out
+#   Fable 5.2 $8  in, $10 5m-write, $16 1h-write, $0.20 read, $40 out
 #   Opus 5/4.5-4.8 $5 · Sonnet 5/5.5 $2 · Sonnet 4.x $3 · Haiku 4.5 $1
 #   Fable 5/5.1, Mythos $10 — 1M context at the standard rate, no long-context
 #   premium on any of them.
+# Fable 5.2 used to fall through to the generic "*fable*" row ($10, 0.1x read)
+# and every rebuild it priced came out 20% too dear: a real 483K resume billed
+# $7.76 for the WHOLE turn while the bar printed "$7.7(9.2⏱)", a miss bigger
+# than the turn it was part of (2026-12-07).
 # Matched on the model ID first (it names the exact version), then on the
 # untouched display name ($model_name: $model already has the effort letter glued
 # on, "Opus 5.5h", and further down grows a size label and a placeholder).
@@ -2087,13 +2115,16 @@ fi
 model_id=$(echo "$input" | jq -r '.model.id // empty')
 rd_mult=0.1
 case "$model_id $model_name" in
+  *fable-5-2*|*mythos-5-2*|*"Fable 5.2"*|*"Mythos 5.2"*) in_rate=8;  rd_mult=0.025 ;;
   *fable-5-1*|*mythos-5-1*|*"Fable 5.1"*|*"Mythos 5.1"*) in_rate=10; rd_mult=0.025 ;;
   *fable*|*mythos*|*Fable*|*Mythos*)                     in_rate=10 ;;
   *opus-5-5*|*"Opus 5.5"*)                               in_rate=4;  rd_mult=0.05 ;;
   *opus-4-1*|*opus-4-0*|*opus-4-2025*|*"Opus 4.1"*)      in_rate=15 ;;
   *opus*|*Opus*)                                         in_rate=5 ;;
+  *sonnet-5-5*|*"Sonnet 5.5"*)                           in_rate=2;  rd_mult=0.05 ;;
   *sonnet-5*|*"Sonnet 5"*)                               in_rate=2 ;;
   *sonnet*|*Sonnet*)                                     in_rate=3 ;;
+  *haiku-5-5*|*"Haiku 5.5"*)                             in_rate=0.1 ;;
   *haiku-3*|*"Haiku 3"*)                                 in_rate=0.8 ;;
   *haiku*|*Haiku*)                                       in_rate=1 ;;
   *)                                                     in_rate=5 ;;
@@ -2766,7 +2797,7 @@ fmt_ttl() {
 #
 #   miss $ = tokens x $in_rate x (write - $rd_mult)
 #   write = 1.25x on a 5m TTL, 2x on a 1h one; read = 0.1x, but 0.05x on Opus 5.5
-#   and 0.025x on Fable/Mythos 5.1 (see $rd_mult at the top).
+#   and 0.025x on Fable/Mythos 5.1 and 5.2 (see $rd_mult at the top).
 #   Opus 5.5, 1h TTL: 4 x (2 - 0.05) = $7.80 per MTok rebuilt.
 #
 # The spread is not "1.9x of whatever the input rate is": with the read at 0.05x
@@ -2951,6 +2982,35 @@ def isprompt: (.type=="user") and (.isSidechain!=true) and (.isMeta!=true)
 | (($ccs | map(.h + .m) | max) // 0) as $ccmax
 | ([ $ccs[] | select((.h + .m) * 4 >= $ccmax) ] | last) as $cc
 | (if $cc == null then 0 elif ($cc.h > $cc.m) then 3600 else 300 end) as $ttl
+# EVERY rebuild in the current turn, not just the first request. A turn can pay
+# for the prefix more than once: a message from another session arrives as a
+# meta user entry (isMeta, so it never starts a turn of its own), wakes the idle
+# session hours later and rebuilds the whole prefix again, inside the SAME turn.
+# Real one, 2026-12-05: a 450K Fable 5.2 session, resumed at 10:16 ($6.84
+# rebuild), was woken at 19:59 by a peer asking whether it needed anything
+# ($6.90 rebuild to answer "nothing"). The turn cost $14 while the tag, which
+# priced only the first request, explained half of it. Same test per request
+# as for the first one: read back under half of what the request before it
+# sent, and the prompt did not shrink (a compaction is not a miss). The lost
+# part is split into 1h and 5m tokens by the bucket each write landed in.
+| (reduce ([ ($all[(($lu // -1)+1):])[]
+             | select(.type=="assistant" and .requestId!=null and (.isSidechain!=true)) ])[] as $e
+    ({seen: {}, pp: $prev, h: 0, m: 0, n: 0};
+     if .seen[$e.requestId] then . else
+       ($e.message.usage // {}) as $u
+       | ptoks($u) as $p
+       | ($u.cache_read_input_tokens // 0) as $r
+       | .seen[$e.requestId] = true
+       | (if ($p > 0) and (.pp >= 5000) and (($r * 2) < .pp) and (($p * 2) >= .pp) then
+            ([(.pp - $r), ($u.cache_creation_input_tokens // 0)] | min) as $lost
+            | (($u.cache_creation // {}).ephemeral_1h_input_tokens // 0) as $wh
+            | (($u.cache_creation // {}).ephemeral_5m_input_tokens // 0) as $wm
+            | (if ($wh + $wm) > 0 then $lost * $wh / ($wh + $wm)
+               elif $ttl == 3600 then $lost else 0 end) as $lh
+            | .h += $lh | .m += ($lost - $lh) | .n += 1
+          else . end)
+       | (if $p > 0 then .pp = $p else . end)
+     end)) as $rb
 # The last RECAP (system/away_summary): a few minutes after a turn ends, Claude
 # Code asks the model to summarise the session for when you come back. That
 # request carries the whole conversation, so it READS the cached prefix and
@@ -2960,7 +3020,7 @@ def isprompt: (.type=="user") and (.isSidechain!=true) and (.isMeta!=true)
 # request had sent (the reply the recap had appended). The bar had forecast a
 # $2 miss; the turn cost 8 cents. Only one past the last assistant counts.
 | ([ $all[] | select(.type=="system" and .subtype=="away_summary" and (.isSidechain != true)) | .timestamp // empty ] | last) as $recap_ts
-| "\($total)\t\($turn)\t\($lu_uuid)\t\($last_ts // "")\t\(if $idle then 1 else 0 end)\t\($cr)\t\($prev)\t\($ttl)\t\($fcc)\t\($fc1h)\t\($fc5m)\t\($fp)\t\($keep)\t\(if ($recap_ts // "") > ($last_ts // "") then $recap_ts else "" end)"'
+| "\($total)\t\($turn)\t\($lu_uuid)\t\($last_ts // "")\t\(if $idle then 1 else 0 end)\t\($cr)\t\($prev)\t\($ttl)\t\($fcc)\t\($fc1h)\t\($fc5m)\t\($fp)\t\($keep)\t\(if ($recap_ts // "") > ($last_ts // "") then $recap_ts else "" end)\t\($rb.h | floor)\t\($rb.m | floor)\t\($rb.n)"'
   sid=$(basename "$tp" .jsonl)
   # The jq -s above slurps the ENTIRE transcript (often multi-MB) — far too
   # costly to re-run on every 1s idle refresh. Cache its single-line output and
@@ -2972,7 +3032,8 @@ def isprompt: (.type=="user") and (.isSidechain!=true) and (.isMeta!=true)
   # mtime alone, so an older line would be served as valid until the transcript
   # next changes; the version in the name retires it.
   # -v4: field 14, the recap timestamp.
-  cache="/tmp/claude-statusline-cache-v4-${sid}.txt"
+  # -v5: fields 15-17, every rebuild of the turn (1h tokens, 5m tokens, count).
+  cache="/tmp/claude-statusline-cache-v5-${sid}.txt"
   mtime=$(file_mtime "$tp")
   cached_mtime=""; tok_line=""
   if [ -f "$cache" ]; then
@@ -2997,6 +3058,9 @@ def isprompt: (.type=="user") and (.isSidechain!=true) and (.isMeta!=true)
   first_prompt=$(printf '%s' "$tok_line" | cut -f12)
   keep_tokens=$(printf '%s' "$tok_line" | cut -f13)
   recap_ts=$(printf '%s' "$tok_line" | cut -f14)
+  rb_1h=$(printf '%s' "$tok_line" | cut -f15)
+  rb_5m=$(printf '%s' "$tok_line" | cut -f16)
+  rb_n=$(printf '%s' "$tok_line" | cut -f17)
   [ -n "$total_tok" ] || total_tok=0
   [ -n "$turn_tok" ] || turn_tok=0
 
@@ -3140,9 +3204,10 @@ if [ -n "$spend_ready" ]; then
   case "$_live" in ''|*[!0-9]*) _live=${used_tokens:-0} ;; esac
   fc_tokens=$((_live - keep_tokens)); [ "$fc_tokens" -lt 0 ] && fc_tokens=0
   miss_tag=""
-  if [ "$turn_cache_read" -ge 0 ] && [ "$prev_prompt" -ge 5000 ] \
-     && [ "$turn_cache_read" -lt $((prev_prompt / 2)) ] \
-     && [ $((first_prompt * 2)) -ge "$prev_prompt" ]; then
+  case "$rb_1h" in ''|*[!0-9]*) rb_1h=0 ;; esac
+  case "$rb_5m" in ''|*[!0-9]*) rb_5m=0 ;; esac
+  case "$rb_n"  in ''|*[!0-9]*) rb_n=0 ;; esac
+  if [ "$rb_n" -gt 0 ]; then
     # With the price attached, not just the fact: a bare "⏱" makes you do the
     # subtraction yourself to find out whether the miss was most of the turn or a
     # rounding error on it — and the two cases call for completely different
@@ -3172,11 +3237,18 @@ if [ -n "$spend_ready" ]; then
     # of clock", one quantity with its kind named after it, which is exactly what
     # it is — and it puts the two numbers, the ones you actually compare, nearer
     # each other than any leading label can.
-    _lost=$((prev_prompt - turn_cache_read))
-    [ "$first_write" -lt "$_lost" ] && _lost=$first_write
-    _wm=$(awk -v h="$first_w1h" -v m="$first_w5m" -v d="$(ttl_wmult)" \
+    #
+    # Summed over EVERY rebuild of the turn (see $rb in the jq program), each
+    # at the bucket it was written to. Two or more get the count after the
+    # glyph, "(13.7⏱×2)": a second rebuild is the one you did not ask for (a
+    # peer message, a task notification landing after the TTL), and the count
+    # is what tells you the prefix was paid for twice, not once at a higher
+    # price.
+    _lost=$((rb_1h + rb_5m))
+    _wm=$(awk -v h="$rb_1h" -v m="$rb_5m" -v d="$(ttl_wmult)" \
       'BEGIN{ print (h + m > 0) ? (h*2 + m*1.25) / (h + m) : d }')
-    [ "$_lost" -gt 0 ] && miss_tag="${RED}($(miss_num "$_lost" "$_wm")⏱)${RESET}"
+    _times=""; [ "$rb_n" -ge 2 ] && _times="×${rb_n}"
+    [ "$_lost" -gt 0 ] && miss_tag="${RED}($(miss_num "$_lost" "$_wm")⏱${_times})${RESET}"
   fi
   hookstate="/tmp/claude-turn-${session_id:-default}.state"
   if [ -f "$hookstate" ]; then
@@ -5008,7 +5080,9 @@ no `hooks` entry of its own.
 # in the same order as the status line's own table (x.5 before x, because
 # "opus-5" is a prefix of "opus-5-5"). Output is 5x input, cache writes 1.25x
 # (5m) / 2x (1h), cache reads the model's read multiplier. From the pricing
-# page, 2026-09-30.
+# page, 2026-09-30; Fable 5.2 ($8, reads $0.20), Sonnet 5.5 (reads $0.10) and
+# Haiku 5.5 ($0.10) added 2026-12-07 -- before that 5.2 fell through to the
+# generic Fable row and every Fable 5.2 dollar was counted ~25% high.
 import datetime
 import json
 import os
@@ -5017,13 +5091,14 @@ import sys
 import time
 
 RATES = [  # (substring of the model id, input $/MTok, cache-read multiplier)
+    ("fable-5-2", 8, 0.025), ("mythos-5-2", 8, 0.025),
     ("fable-5-1", 10, 0.025), ("mythos-5-1", 10, 0.025),
     ("fable", 10, 0.1), ("mythos", 10, 0.1),
     ("opus-5-5", 4, 0.05),
     ("opus-4-1", 15, 0.1), ("opus-4-0", 15, 0.1), ("opus-4-2025", 15, 0.1),
     ("opus", 5, 0.1),
-    ("sonnet-5", 2, 0.1), ("sonnet", 3, 0.1),
-    ("haiku-3", 0.8, 0.1), ("haiku", 1, 0.1),
+    ("sonnet-5-5", 2, 0.05), ("sonnet-5", 2, 0.1), ("sonnet", 3, 0.1),
+    ("haiku-5-5", 0.1, 0.1), ("haiku-3", 0.8, 0.1), ("haiku", 1, 0.1),
 ]
 WEB_SEARCH_USD = 0.01  # $10 per 1000 searches
 

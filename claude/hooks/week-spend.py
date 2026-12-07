@@ -40,7 +40,9 @@
 # in the same order as the status line's own table (x.5 before x, because
 # "opus-5" is a prefix of "opus-5-5"). Output is 5x input, cache writes 1.25x
 # (5m) / 2x (1h), cache reads the model's read multiplier. From the pricing
-# page, 2026-09-30.
+# page, 2026-09-30; Fable 5.2 ($8, reads $0.20), Sonnet 5.5 (reads $0.10) and
+# Haiku 5.5 ($0.10) added 2026-12-07 -- before that 5.2 fell through to the
+# generic Fable row and every Fable 5.2 dollar was counted ~25% high.
 import datetime
 import json
 import os
@@ -49,13 +51,14 @@ import sys
 import time
 
 RATES = [  # (substring of the model id, input $/MTok, cache-read multiplier)
+    ("fable-5-2", 8, 0.025), ("mythos-5-2", 8, 0.025),
     ("fable-5-1", 10, 0.025), ("mythos-5-1", 10, 0.025),
     ("fable", 10, 0.1), ("mythos", 10, 0.1),
     ("opus-5-5", 4, 0.05),
     ("opus-4-1", 15, 0.1), ("opus-4-0", 15, 0.1), ("opus-4-2025", 15, 0.1),
     ("opus", 5, 0.1),
-    ("sonnet-5", 2, 0.1), ("sonnet", 3, 0.1),
-    ("haiku-3", 0.8, 0.1), ("haiku", 1, 0.1),
+    ("sonnet-5-5", 2, 0.05), ("sonnet-5", 2, 0.1), ("sonnet", 3, 0.1),
+    ("haiku-5-5", 0.1, 0.1), ("haiku-3", 0.8, 0.1), ("haiku", 1, 0.1),
 ]
 WEB_SEARCH_USD = 0.01  # $10 per 1000 searches
 

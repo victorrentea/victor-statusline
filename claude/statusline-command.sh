@@ -112,11 +112,17 @@ fi
 # money and not a generic one: $in_rate is base input $/MTok, $rd_mult the cache
 # READ multiplier. Writes are the same everywhere (1.25x for 5m, 2x for 1h); the
 # read is NOT — 0.1x is the old universal rule, but Opus 5.5 reads at 0.05x and
-# Fable/Mythos 5.1 at 0.025x. From the pricing page, 2026-09-30:
+# Fable/Mythos 5.1 and 5.2 at 0.025x. From the pricing page, 2026-09-30, plus
+# Fable 5.2 (2026-11):
 #   Opus 5.5  $4  in, $5 5m-write, $8 1h-write, $0.20 read, $20 out
+#   Fable 5.2 $8  in, $10 5m-write, $16 1h-write, $0.20 read, $40 out
 #   Opus 5/4.5-4.8 $5 · Sonnet 5/5.5 $2 · Sonnet 4.x $3 · Haiku 4.5 $1
 #   Fable 5/5.1, Mythos $10 — 1M context at the standard rate, no long-context
 #   premium on any of them.
+# Fable 5.2 used to fall through to the generic "*fable*" row ($10, 0.1x read)
+# and every rebuild it priced came out 20% too dear: a real 483K resume billed
+# $7.76 for the WHOLE turn while the bar printed "$7.7(9.2⏱)", a miss bigger
+# than the turn it was part of (2026-12-07).
 # Matched on the model ID first (it names the exact version), then on the
 # untouched display name ($model_name: $model already has the effort letter glued
 # on, "Opus 5.5h", and further down grows a size label and a placeholder).
@@ -126,13 +132,16 @@ fi
 model_id=$(echo "$input" | jq -r '.model.id // empty')
 rd_mult=0.1
 case "$model_id $model_name" in
+  *fable-5-2*|*mythos-5-2*|*"Fable 5.2"*|*"Mythos 5.2"*) in_rate=8;  rd_mult=0.025 ;;
   *fable-5-1*|*mythos-5-1*|*"Fable 5.1"*|*"Mythos 5.1"*) in_rate=10; rd_mult=0.025 ;;
   *fable*|*mythos*|*Fable*|*Mythos*)                     in_rate=10 ;;
   *opus-5-5*|*"Opus 5.5"*)                               in_rate=4;  rd_mult=0.05 ;;
   *opus-4-1*|*opus-4-0*|*opus-4-2025*|*"Opus 4.1"*)      in_rate=15 ;;
   *opus*|*Opus*)                                         in_rate=5 ;;
+  *sonnet-5-5*|*"Sonnet 5.5"*)                           in_rate=2;  rd_mult=0.05 ;;
   *sonnet-5*|*"Sonnet 5"*)                               in_rate=2 ;;
   *sonnet*|*Sonnet*)                                     in_rate=3 ;;
+  *haiku-5-5*|*"Haiku 5.5"*)                             in_rate=0.1 ;;
   *haiku-3*|*"Haiku 3"*)                                 in_rate=0.8 ;;
   *haiku*|*Haiku*)                                       in_rate=1 ;;
   *)                                                     in_rate=5 ;;
@@ -805,7 +814,7 @@ fmt_ttl() {
 #
 #   miss $ = tokens x $in_rate x (write - $rd_mult)
 #   write = 1.25x on a 5m TTL, 2x on a 1h one; read = 0.1x, but 0.05x on Opus 5.5
-#   and 0.025x on Fable/Mythos 5.1 (see $rd_mult at the top).
+#   and 0.025x on Fable/Mythos 5.1 and 5.2 (see $rd_mult at the top).
 #   Opus 5.5, 1h TTL: 4 x (2 - 0.05) = $7.80 per MTok rebuilt.
 #
 # The spread is not "1.9x of whatever the input rate is": with the read at 0.05x
@@ -990,6 +999,35 @@ def isprompt: (.type=="user") and (.isSidechain!=true) and (.isMeta!=true)
 | (($ccs | map(.h + .m) | max) // 0) as $ccmax
 | ([ $ccs[] | select((.h + .m) * 4 >= $ccmax) ] | last) as $cc
 | (if $cc == null then 0 elif ($cc.h > $cc.m) then 3600 else 300 end) as $ttl
+# EVERY rebuild in the current turn, not just the first request. A turn can pay
+# for the prefix more than once: a message from another session arrives as a
+# meta user entry (isMeta, so it never starts a turn of its own), wakes the idle
+# session hours later and rebuilds the whole prefix again, inside the SAME turn.
+# Real one, 2026-12-05: a 450K Fable 5.2 session, resumed at 10:16 ($6.84
+# rebuild), was woken at 19:59 by a peer asking whether it needed anything
+# ($6.90 rebuild to answer "nothing"). The turn cost $14 while the tag, which
+# priced only the first request, explained half of it. Same test per request
+# as for the first one: read back under half of what the request before it
+# sent, and the prompt did not shrink (a compaction is not a miss). The lost
+# part is split into 1h and 5m tokens by the bucket each write landed in.
+| (reduce ([ ($all[(($lu // -1)+1):])[]
+             | select(.type=="assistant" and .requestId!=null and (.isSidechain!=true)) ])[] as $e
+    ({seen: {}, pp: $prev, h: 0, m: 0, n: 0};
+     if .seen[$e.requestId] then . else
+       ($e.message.usage // {}) as $u
+       | ptoks($u) as $p
+       | ($u.cache_read_input_tokens // 0) as $r
+       | .seen[$e.requestId] = true
+       | (if ($p > 0) and (.pp >= 5000) and (($r * 2) < .pp) and (($p * 2) >= .pp) then
+            ([(.pp - $r), ($u.cache_creation_input_tokens // 0)] | min) as $lost
+            | (($u.cache_creation // {}).ephemeral_1h_input_tokens // 0) as $wh
+            | (($u.cache_creation // {}).ephemeral_5m_input_tokens // 0) as $wm
+            | (if ($wh + $wm) > 0 then $lost * $wh / ($wh + $wm)
+               elif $ttl == 3600 then $lost else 0 end) as $lh
+            | .h += $lh | .m += ($lost - $lh) | .n += 1
+          else . end)
+       | (if $p > 0 then .pp = $p else . end)
+     end)) as $rb
 # The last RECAP (system/away_summary): a few minutes after a turn ends, Claude
 # Code asks the model to summarise the session for when you come back. That
 # request carries the whole conversation, so it READS the cached prefix and
@@ -999,7 +1037,7 @@ def isprompt: (.type=="user") and (.isSidechain!=true) and (.isMeta!=true)
 # request had sent (the reply the recap had appended). The bar had forecast a
 # $2 miss; the turn cost 8 cents. Only one past the last assistant counts.
 | ([ $all[] | select(.type=="system" and .subtype=="away_summary" and (.isSidechain != true)) | .timestamp // empty ] | last) as $recap_ts
-| "\($total)\t\($turn)\t\($lu_uuid)\t\($last_ts // "")\t\(if $idle then 1 else 0 end)\t\($cr)\t\($prev)\t\($ttl)\t\($fcc)\t\($fc1h)\t\($fc5m)\t\($fp)\t\($keep)\t\(if ($recap_ts // "") > ($last_ts // "") then $recap_ts else "" end)"'
+| "\($total)\t\($turn)\t\($lu_uuid)\t\($last_ts // "")\t\(if $idle then 1 else 0 end)\t\($cr)\t\($prev)\t\($ttl)\t\($fcc)\t\($fc1h)\t\($fc5m)\t\($fp)\t\($keep)\t\(if ($recap_ts // "") > ($last_ts // "") then $recap_ts else "" end)\t\($rb.h | floor)\t\($rb.m | floor)\t\($rb.n)"'
   sid=$(basename "$tp" .jsonl)
   # The jq -s above slurps the ENTIRE transcript (often multi-MB) — far too
   # costly to re-run on every 1s idle refresh. Cache its single-line output and
@@ -1011,7 +1049,8 @@ def isprompt: (.type=="user") and (.isSidechain!=true) and (.isMeta!=true)
   # mtime alone, so an older line would be served as valid until the transcript
   # next changes; the version in the name retires it.
   # -v4: field 14, the recap timestamp.
-  cache="/tmp/claude-statusline-cache-v4-${sid}.txt"
+  # -v5: fields 15-17, every rebuild of the turn (1h tokens, 5m tokens, count).
+  cache="/tmp/claude-statusline-cache-v5-${sid}.txt"
   mtime=$(file_mtime "$tp")
   cached_mtime=""; tok_line=""
   if [ -f "$cache" ]; then
@@ -1036,6 +1075,9 @@ def isprompt: (.type=="user") and (.isSidechain!=true) and (.isMeta!=true)
   first_prompt=$(printf '%s' "$tok_line" | cut -f12)
   keep_tokens=$(printf '%s' "$tok_line" | cut -f13)
   recap_ts=$(printf '%s' "$tok_line" | cut -f14)
+  rb_1h=$(printf '%s' "$tok_line" | cut -f15)
+  rb_5m=$(printf '%s' "$tok_line" | cut -f16)
+  rb_n=$(printf '%s' "$tok_line" | cut -f17)
   [ -n "$total_tok" ] || total_tok=0
   [ -n "$turn_tok" ] || turn_tok=0
 
@@ -1179,9 +1221,10 @@ if [ -n "$spend_ready" ]; then
   case "$_live" in ''|*[!0-9]*) _live=${used_tokens:-0} ;; esac
   fc_tokens=$((_live - keep_tokens)); [ "$fc_tokens" -lt 0 ] && fc_tokens=0
   miss_tag=""
-  if [ "$turn_cache_read" -ge 0 ] && [ "$prev_prompt" -ge 5000 ] \
-     && [ "$turn_cache_read" -lt $((prev_prompt / 2)) ] \
-     && [ $((first_prompt * 2)) -ge "$prev_prompt" ]; then
+  case "$rb_1h" in ''|*[!0-9]*) rb_1h=0 ;; esac
+  case "$rb_5m" in ''|*[!0-9]*) rb_5m=0 ;; esac
+  case "$rb_n"  in ''|*[!0-9]*) rb_n=0 ;; esac
+  if [ "$rb_n" -gt 0 ]; then
     # With the price attached, not just the fact: a bare "⏱" makes you do the
     # subtraction yourself to find out whether the miss was most of the turn or a
     # rounding error on it — and the two cases call for completely different
@@ -1211,11 +1254,18 @@ if [ -n "$spend_ready" ]; then
     # of clock", one quantity with its kind named after it, which is exactly what
     # it is — and it puts the two numbers, the ones you actually compare, nearer
     # each other than any leading label can.
-    _lost=$((prev_prompt - turn_cache_read))
-    [ "$first_write" -lt "$_lost" ] && _lost=$first_write
-    _wm=$(awk -v h="$first_w1h" -v m="$first_w5m" -v d="$(ttl_wmult)" \
+    #
+    # Summed over EVERY rebuild of the turn (see $rb in the jq program), each
+    # at the bucket it was written to. Two or more get the count after the
+    # glyph, "(13.7⏱×2)": a second rebuild is the one you did not ask for (a
+    # peer message, a task notification landing after the TTL), and the count
+    # is what tells you the prefix was paid for twice, not once at a higher
+    # price.
+    _lost=$((rb_1h + rb_5m))
+    _wm=$(awk -v h="$rb_1h" -v m="$rb_5m" -v d="$(ttl_wmult)" \
       'BEGIN{ print (h + m > 0) ? (h*2 + m*1.25) / (h + m) : d }')
-    [ "$_lost" -gt 0 ] && miss_tag="${RED}($(miss_num "$_lost" "$_wm")⏱)${RESET}"
+    _times=""; [ "$rb_n" -ge 2 ] && _times="×${rb_n}"
+    [ "$_lost" -gt 0 ] && miss_tag="${RED}($(miss_num "$_lost" "$_wm")⏱${_times})${RESET}"
   fi
   hookstate="/tmp/claude-turn-${session_id:-default}.state"
   if [ -f "$hookstate" ]; then
