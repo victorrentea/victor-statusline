@@ -55,7 +55,10 @@ force=0
 
 iso_to_epoch() {
   # macOS date(1) cannot parse fractional seconds or the colon in +00:00.
-  _iso=$(printf '%s' "$1" | sed -E 's/\.[0-9]+([+-][0-9][0-9]):([0-9][0-9])$/\1\2/')
+  # The fraction is optional: the usage endpoint has sent resets_at both with
+  # one ("…T13:30:00.123456+00:00") and without ("…T13:30:00+00:00"), and when
+  # the colon survived, every reset parsed to 0 and the bar lost both clocks.
+  _iso=$(printf '%s' "$1" | sed -E 's/(\.[0-9]+)?([+-][0-9][0-9]):([0-9][0-9])$/\2\3/')
   # GNU date parses the result as is; it is tried only where `date --version`
   # proves it is GNU, because BSD's `-d` is a DST flag, not a date.
   date -j -f '%Y-%m-%dT%H:%M:%S%z' "$_iso" +%s 2>/dev/null ||
