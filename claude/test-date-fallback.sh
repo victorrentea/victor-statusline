@@ -82,7 +82,9 @@ case "$1" in
   -r) if [ "$mode" = bsd ]; then clock "$3"; exit 0; fi
       echo "date: $2: No such file or directory" >&2; exit 1 ;;
   -j) if [ "$mode" = bsd ]; then
-        case "$*" in *garbage*) echo "date: failed conversion" >&2; exit 1 ;; esac
+        # Like the real one: a "+00:00" offset (colon kept) does not match %z.
+        case "$*" in *garbage*|*[+-][0-9][0-9]:[0-9][0-9]*)
+          echo "date: failed conversion" >&2; exit 1 ;; esac
         echo 1790000000; exit 0
       fi
       echo "date: invalid option -- j" >&2; exit 1 ;;
@@ -191,6 +193,8 @@ eval "$(extract "$PROBE" iso_to_epoch)"
 for m in bsd gnu; do
   out=$( PATH="$TMP/$m:$PATH"; iso_to_epoch "2026-09-20T12:00:00.123+00:00" 2>&1 )
   assert_eq "probe iso_to_epoch, $m date (fractional seconds, +00:00)" "$out" "1790000000"
+  out=$( PATH="$TMP/$m:$PATH"; iso_to_epoch "2026-09-20T12:00:00+00:00" 2>&1 )
+  assert_eq "probe iso_to_epoch, $m date (whole seconds, +00:00)" "$out" "1790000000"
 done
 out=$( PATH="$TMP/neither:$PATH"; iso_to_epoch "2026-09-20T12:00:00+00:00" 2>&1 )
 assert_eq "probe iso_to_epoch, neither works: empty and silent" "$out" ""
